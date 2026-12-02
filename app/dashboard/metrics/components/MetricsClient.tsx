@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
-import FactoryDemandChart from "./FactoryDemandChart";
-import type { DemandPoint } from "@/lib/factory-demand";
+import FactoryDemandChart, { WeeklyDispatchCharts } from "./FactoryDemandChart";
+import { dispatchWeeks, isoWeekId, type DemandPoint } from "@/lib/factory-demand";
 
 import {
   BarChart,
@@ -19,12 +19,14 @@ import { createUnifiedSheet, downloadExcelWorkbook } from "@/lib/excel";
 interface MetricsClientProps {
   role: string;
   data: any;
-  demand?: { points: DemandPoint[]; notice: string } | null;
+  demand?: { points: DemandPoint[]; notice: string; dispatchComplete: boolean; today: string } | null;
 }
 
 export default function MetricsClient({ role, data, demand }: MetricsClientProps) {
   const isAdmin = role === "admin";
   const [viewMode, setViewMode] = useState<"daily" | "weekly" | "monthly">(isAdmin ? "monthly" : "weekly");
+
+  const weeklyDispatch = isAdmin && demand?.dispatchComplete ? dispatchWeeks(demand.points, demand.today) : [];
 
   const handleExportExcel = async () => {
     const buildSection = async (title: string, dataKeyField: string, weighedData: any[], dispatchedData: any[], sheetName: string) => {
@@ -123,6 +125,20 @@ export default function MetricsClient({ role, data, demand }: MetricsClientProps
       sheets.push(await buildSection("REPORTE DIARIO", "date", dailyWeighed, dailyDispatched, "Diario"));
       sheets.push(await buildSection("REPORTE SEMANAL", "week", weeklyWeighed, weeklyDispatched, "Semanal"));
       sheets.push(await buildSection("REPORTE MENSUAL", "month", monthlyWeighed, monthlyDispatched, "Mensual"));
+      sheets.push({
+        sheetName: "Despachos y pronóstico",
+        worksheet: await createUnifiedSheet({
+          title: "DESPACHOS Y PRONÓSTICO SEMANAL",
+          metadata: [
+            demand?.dispatchComplete ? "La semana en curso puede estar incompleta." : "Registro de despachos no disponible.",
+            "Pronóstico de cuatro semanas basado en el promedio de las últimas cuatro semanas cerradas con cobertura.",
+          ],
+          headers: ["Semana ISO", "Inicio de semana", "Sucursal", "Código de sabor", "Sabor", "Baldes despachados", "Tendencia (baldes)", "Pronóstico (baldes)"],
+          rows: weeklyDispatch.map(row => [
+            isoWeekId(row.week), row.week, row.branch, row.flavorId, row.flavor, row.shipped, row.trend, row.forecast,
+          ]),
+        }),
+      });
     } else {
       const { dailyConsumption, monthlyOrders, weeklyConsumption, weeklyOrders } = data;
       sheets.push(await buildBranchSection("REPORTE DIARIO", "date", dailyConsumption, [], "Diario"));
@@ -315,6 +331,7 @@ export default function MetricsClient({ role, data, demand }: MetricsClientProps
         </button>
       </div>
 
+      {isAdmin && demand && <WeeklyDispatchCharts rows={weeklyDispatch} today={demand.today} />}
       {isAdmin && demand && <FactoryDemandChart {...demand} />}
       {isAdmin ? renderAdminMetrics() : renderBranchMetrics()}
     </div>

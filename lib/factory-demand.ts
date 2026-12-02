@@ -2,6 +2,7 @@ export type DemandPoint = {
   day: string;
   branch: string;
   flavor: string;
+  flavorId?: string;
   series: 'requested' | 'opened' | 'shipped';
   count: number;
 };
@@ -32,4 +33,68 @@ export function demandSeries(points: DemandPoint[], period: 'week' | 'month', br
   }
   return [...rows.values()].sort((a, b) => a.period.localeCompare(b.period))
     .map(row => ({ ...row, demand: row.requested + row.opened }));
+}
+
+export const forecastWeeks = 4;
+
+export type DispatchWeek = {
+  week: string;
+  branch: string;
+  flavor: string;
+  flavorId?: string;
+  shipped: number | null;
+  trend: number | null;
+  forecast: number | null;
+};
+
+function shiftWeek(day: string, weeks: number) {
+  const date = new Date(day + 'T00:00:00Z');
+  date.setUTCDate(date.getUTCDate() + weeks * 7);
+  return date.toISOString().slice(0, 10);
+}
+
+export function isoWeekId(monday: string) {
+  const thursday = new Date(monday + 'T00:00:00Z');
+  thursday.setUTCDate(thursday.getUTCDate() + 3);
+  const year = thursday.getUTCFullYear();
+  const week = Math.ceil(((+thursday - Date.UTC(year, 0, 1)) / 86400000 + 1) / 7);
+  return `${year}-S${String(week).padStart(2, '0')}`;
+}
+
+export function dispatchWeeks(points: DemandPoint[], today = argentinaDay(new Date())): DispatchWeek[] {
+  const current = periodKey(today, 'week');
+  const groups = new Map<string, { branch: string; flavor: string; flavorId?: string; counts: Map<string, number> }>();
+  for (const point of points) {
+    if (point.series !== 'shipped') continue;
+    const week = periodKey(point.day, 'week');
+    if (week > current) continue;
+    const key = JSON.stringify([point.branch, point.flavorId ?? point.flavor]);
+    const group = groups.get(key) ?? { branch: point.branch, flavor: point.flavor, flavorId: point.flavorId, counts: new Map() };
+    group.counts.set(week, (group.counts.get(week) ?? 0) + point.count);
+    groups.set(key, group);
+  }
+
+  const rows: DispatchWeek[] = [];
+  for (const { branch, flavor, flavorId, counts } of groups.values()) {
+    const first = [...counts.keys()].sort()[0];
+    const recent: number[] = [];
+    let trend: number | null = null;
+    for (let week = first; week < current; week = shiftWeek(week, 1)) {
+      const shipped = counts.get(week) ?? 0;
+      // The first recorded week may have started midway through the week.
+      if (week !== first) {
+        recent.push(shipped);
+        if (recent.length > forecastWeeks) recent.shift();
+        if (recent.length === forecastWeeks) trend = recent.reduce((sum, count) => sum + count, 0) / forecastWeeks;
+      }
+      rows.push({ week, branch, flavor, flavorId, shipped, trend, forecast: null });
+    }
+    if (counts.has(current)) rows.push({ week: current, branch, flavor, flavorId, shipped: counts.get(current)!, trend: null, forecast: null });
+    if (trend === null) continue;
+    for (let ahead = 1; ahead <= forecastWeeks; ahead++) {
+      rows.push({ week: shiftWeek(current, ahead), branch, flavor, flavorId, shipped: null, trend: null, forecast: trend });
+    }
+  }
+
+  return rows.sort((a, b) => a.week.localeCompare(b.week) || a.branch.localeCompare(b.branch) || a.flavor.localeCompare(b.flavor));
 }

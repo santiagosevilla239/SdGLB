@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from 'react';
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { demandSeries, type DemandPoint } from '@/lib/factory-demand';
+import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { demandSeries, isoWeekId, periodKey, type DemandPoint, type DispatchWeek } from '@/lib/factory-demand';
 
 export default function FactoryDemandChart({ points, notice }: { points: DemandPoint[]; notice: string }) {
   const [period, setPeriod] = useState<'week' | 'month'>('week');
@@ -36,6 +36,64 @@ export default function FactoryDemandChart({ points, notice }: { points: DemandP
           </BarChart>
         </ResponsiveContainer>
       </div> : <p className="py-8 text-center text-sm">No hay registros para esta selección.</p>}
+    </section>
+  );
+}
+
+function BranchDispatchChart({ branch, rows, currentWeek }: { branch: string; rows: DispatchWeek[]; currentWeek: string }) {
+  const [flavor, setFlavor] = useState('');
+  const flavors = [...new Set(rows.map(row => row.flavor))].sort();
+  const selected = rows.filter(row => !flavor || row.flavor === flavor);
+  const expected = flavor ? 1 : flavors.length;
+  const grouped = new Map<string, DispatchWeek[]>();
+  for (const row of selected) {
+    const week = grouped.get(row.week) ?? [];
+    week.push(row);
+    grouped.set(row.week, week);
+  }
+  const chart = [...grouped.entries()].slice(-16).map(([week, entries]) => ({
+    week: isoWeekId(week) + (week === currentWeek ? ' (en curso)' : ''),
+    shipped: entries.some(row => row.shipped !== null) ? entries.reduce((sum, row) => sum + (row.shipped ?? 0), 0) : null,
+    trend: entries.filter(row => row.trend !== null).length === expected ? entries.reduce((sum, row) => sum + (row.trend ?? 0), 0) : null,
+    forecast: entries.filter(row => row.forecast !== null).length === expected ? entries.reduce((sum, row) => sum + (row.forecast ?? 0), 0) : null,
+  })).filter(row => Object.values(row).slice(1).some(value => value !== null));
+
+  return (
+    <section className="rounded-xl border border-border-subtle bg-bg-canvas p-5">
+      <h3 className="mb-2 font-semibold">{branch}</h3>
+      <label className="text-sm">Gusto <select className="rounded border px-2 py-1" value={flavor} onChange={event => setFlavor(event.target.value)}>
+        <option value="">Todos los gustos</option>
+        {flavors.map(name => <option key={name}>{name}</option>)}
+      </select></label>
+      {!chart.some(row => row.forecast !== null) && <p className="mt-2 text-sm">Todavía falta historial para mostrar el pronóstico de esta selección.</p>}
+      <div className="mt-3 h-72 w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={chart}>
+            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+            <XAxis dataKey="week" />
+            <YAxis unit=" baldes" width={76} />
+            <Tooltip />
+            <Legend />
+            <Line name="Despachados" dataKey="shipped" stroke="#27500A" />
+            <Line name="Tendencia" dataKey="trend" stroke="#486E99" />
+            <Line name="Pronóstico" dataKey="forecast" stroke="#935326" strokeDasharray="5 4" />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    </section>
+  );
+}
+
+export function WeeklyDispatchCharts({ rows, today }: { rows: DispatchWeek[]; today: string }) {
+  const branches = [...new Set(rows.map(row => row.branch))].sort();
+  const currentWeek = periodKey(today, 'week');
+  return (
+    <section className="mb-8">
+      <h2 className="text-lg font-semibold">Ventas semanales de fábrica</h2>
+      <p className="mb-3 text-sm text-text-secondary">Baldes despachados por sucursal. La tendencia usa cuatro semanas cerradas y el pronóstico proyecta ese promedio cuatro semanas.</p>
+      {branches.length ? <div className="grid gap-4">
+        {branches.map(branch => <BranchDispatchChart key={branch} branch={branch} rows={rows.filter(row => row.branch === branch)} currentWeek={currentWeek} />)}
+      </div> : <p className="text-sm">No hay despachos registrados disponibles.</p>}
     </section>
   );
 }
