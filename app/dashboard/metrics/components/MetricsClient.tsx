@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import FactoryDemandChart, { WeeklyDispatchCharts } from "./FactoryDemandChart";
+import FactoryDemandChart, { WeeklyDispatchCharts, WeeklyOrdersChart } from "./FactoryDemandChart";
 import { dispatchWeeks, isoWeekId, type DemandPoint } from "@/lib/factory-demand";
 
 import {
@@ -19,7 +19,7 @@ import { createUnifiedSheet, downloadExcelWorkbook } from "@/lib/excel";
 interface MetricsClientProps {
   role: string;
   data: any;
-  demand?: { points: DemandPoint[]; notice: string; dispatchComplete: boolean; today: string } | null;
+  demand?: { points: DemandPoint[]; notice: string; dispatchComplete: boolean; ordersComplete: boolean; today: string } | null;
 }
 
 export default function MetricsClient({ role, data, demand }: MetricsClientProps) {
@@ -131,7 +131,7 @@ export default function MetricsClient({ role, data, demand }: MetricsClientProps
           title: "DESPACHOS Y PRONÓSTICO SEMANAL",
           metadata: [
             demand?.dispatchComplete ? "La semana en curso puede estar incompleta." : "Registro de despachos no disponible.",
-            "Pronóstico de cuatro semanas basado en el promedio de las últimas cuatro semanas cerradas con cobertura.",
+            "Pronóstico de cuatro semanas con Holt lineal, a partir de cuatro semanas cerradas con cobertura.",
           ],
           headers: ["Semana ISO", "Inicio de semana", "Sucursal", "Código de sabor", "Sabor", "Baldes despachados", "Tendencia (baldes)", "Pronóstico (baldes)"],
           rows: weeklyDispatch.map(row => [
@@ -331,6 +331,7 @@ export default function MetricsClient({ role, data, demand }: MetricsClientProps
         </button>
       </div>
 
+      {isAdmin && demand && <WeeklyOrdersChart points={demand.points} complete={demand.ordersComplete} />}
       {isAdmin && demand && <WeeklyDispatchCharts rows={weeklyDispatch} today={demand.today} />}
       {isAdmin && demand && <FactoryDemandChart {...demand} />}
       {isAdmin ? renderAdminMetrics() : renderBranchMetrics()}

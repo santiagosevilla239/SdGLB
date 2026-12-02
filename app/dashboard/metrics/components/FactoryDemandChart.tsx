@@ -8,9 +8,10 @@ export default function FactoryDemandChart({ points, notice }: { points: DemandP
   const [period, setPeriod] = useState<'week' | 'month'>('week');
   const [branch, setBranch] = useState('');
   const [flavor, setFlavor] = useState('');
-  const branches = [...new Set(points.map(p => p.branch))].sort();
-  const flavors = [...new Set(points.map(p => p.flavor))].sort();
-  const rows = demandSeries(points, period, branch, flavor).slice(-12);
+  const legacyPoints = points.filter(p => p.series !== 'requested' || !p.isDaireaux);
+  const branches = [...new Set(legacyPoints.map(p => p.branch))].sort();
+  const flavors = [...new Set(legacyPoints.map(p => p.flavor))].sort();
+  const rows = demandSeries(legacyPoints, period, branch, flavor).slice(-12);
   return (
     <section className="mb-8 rounded-xl border border-border-subtle bg-bg-canvas p-5">
       <h2 className="text-lg font-semibold">Demanda de fábrica</h2>
@@ -90,10 +91,43 @@ export function WeeklyDispatchCharts({ rows, today }: { rows: DispatchWeek[]; to
   return (
     <section className="mb-8">
       <h2 className="text-lg font-semibold">Ventas semanales de fábrica</h2>
-      <p className="mb-3 text-sm text-text-secondary">Baldes despachados por sucursal. La tendencia usa cuatro semanas cerradas y el pronóstico proyecta ese promedio cuatro semanas.</p>
+      <p className="mb-3 text-sm text-text-secondary">Baldes despachados por sucursal. El método de Holt lineal usa las semanas cerradas para estimar el nivel y la pendiente de los despachos.</p>
       {branches.length ? <div className="grid gap-4">
         {branches.map(branch => <BranchDispatchChart key={branch} branch={branch} rows={rows.filter(row => row.branch === branch)} currentWeek={currentWeek} />)}
       </div> : <p className="text-sm">No hay despachos registrados disponibles.</p>}
+    </section>
+  );
+}
+
+export function WeeklyOrdersChart({ points, complete }: { points: DemandPoint[]; complete: boolean }) {
+  const [flavor, setFlavor] = useState('');
+  const orders = points.filter(point => point.series === 'requested');
+  const flavors = [...new Set(orders.map(point => point.flavor))].sort();
+  const rows = complete ? demandSeries(orders, 'week', '', '').slice(-12).map(row => ({
+    ...row,
+    week: isoWeekId(row.period),
+  })) : [];
+  const selected = new Map(demandSeries(orders, 'week', '', flavor).map(row => [row.period, row.requested]));
+  const chart = rows.map(row => ({ week: row.week, requested: selected.get(row.period) ?? 0 }));
+
+  return (
+    <section className="mb-8 rounded-xl border border-border-subtle bg-bg-canvas p-5">
+      <h2 className="text-lg font-semibold">Pedidos semanales de todas las sucursales</h2>
+      <label className="my-3 block text-sm">Gusto <select className="rounded border px-2 py-1" value={flavor} onChange={event => setFlavor(event.target.value)}>
+        <option value="">Todos los gustos</option>
+        {flavors.map(name => <option key={name}>{name}</option>)}
+      </select></label>
+      {chart.length ? <div className="h-72 w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={chart}>
+            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+            <XAxis dataKey="week" />
+            <YAxis allowDecimals={false} unit=" baldes" width={76} />
+            <Tooltip />
+            <Bar name="Baldes pedidos" dataKey="requested" fill="#27500A" />
+          </BarChart>
+        </ResponsiveContainer>
+      </div> : <p className="text-sm">{complete ? 'No hay pedidos registrados.' : 'No se pudieron cargar todos los pedidos.'}</p>}
     </section>
   );
 }

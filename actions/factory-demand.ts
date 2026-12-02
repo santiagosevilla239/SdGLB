@@ -19,7 +19,7 @@ export async function getFactoryDemand() {
     db.from('branches').select('id,name,is_central'),
     db.from('flavors').select('id,name'),
   ]);
-  if (branches.error || flavors.error) return { points: [], dispatchComplete: false, today: argentinaDay(new Date()), notice: 'No se pudieron cargar las sucursales o los gustos.' };
+  if (branches.error || flavors.error) return { points: [], dispatchComplete: false, ordersComplete: false, today: argentinaDay(new Date()), notice: 'No se pudieron cargar las sucursales o los gustos.' };
   const names = new Map(branches.data.map(b => [String(b.id), String(b.name)]));
   const tastes = new Map(flavors.data.map(f => [String(f.id), String(f.name)]));
   const namedDaireaux = branches.data.filter(b => /daireaux/i.test(b.name));
@@ -27,7 +27,7 @@ export async function getFactoryDemand() {
   const sums = new Map<string, DemandPoint>();
   function add(day: string, branchId: string, flavorId: string, series: DemandPoint['series'], count: number) {
     const key = JSON.stringify([day, branchId, flavorId, series]);
-    const point = sums.get(key) ?? { day, branch: names.get(branchId) ?? branchId, flavor: tastes.get(flavorId) ?? flavorId, flavorId, series, count: 0 };
+    const point = sums.get(key) ?? { day, branch: names.get(branchId) ?? branchId, flavor: tastes.get(flavorId) ?? flavorId, flavorId, isDaireaux: daireaux.has(branchId), series, count: 0 };
     point.count += count;
     sums.set(key, point);
   }
@@ -38,7 +38,6 @@ export async function getFactoryDemand() {
         .neq('status', 'cancelado').gte('created_at', since).order('created_at').order('id').range(offset, offset + batch - 1);
       if (error) return 'No se pudieron cargar todos los pedidos.';
       for (const order of (data ?? []) as Order[]) {
-        if (daireaux.has(String(order.branch_id))) continue;
         for (const item of order.order_items ?? []) add(argentinaDay(order.created_at), String(order.branch_id), String(item.flavor_id), 'requested', Number(item.quantity));
       }
       if (!data || data.length < batch) return '';
@@ -59,5 +58,5 @@ export async function getFactoryDemand() {
   }
   const notices: string[] = await Promise.all([loadOrders(), loadEvents()]);
   if (!daireaux.size) notices.push('No se identificó la sucursal de Daireaux.');
-  return { points: [...sums.values()], dispatchComplete: !notices[1], today: argentinaDay(new Date()), notice: notices.filter(Boolean).join(' ') };
+  return { points: [...sums.values()], dispatchComplete: !notices[1], ordersComplete: !notices[0], today: argentinaDay(new Date()), notice: notices.filter(Boolean).join(' ') };
 }

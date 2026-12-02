@@ -3,6 +3,7 @@ export type DemandPoint = {
   branch: string;
   flavor: string;
   flavorId?: string;
+  isDaireaux?: boolean;
   series: 'requested' | 'opened' | 'shipped';
   count: number;
 };
@@ -77,22 +78,33 @@ export function dispatchWeeks(points: DemandPoint[], today = argentinaDay(new Da
   const rows: DispatchWeek[] = [];
   for (const { branch, flavor, flavorId, counts } of groups.values()) {
     const first = [...counts.keys()].sort()[0];
-    const recent: number[] = [];
+    let observedWeeks = 0;
+    let level = 0;
+    let slope = 0;
     let trend: number | null = null;
     for (let week = first; week < current; week = shiftWeek(week, 1)) {
       const shipped = counts.get(week) ?? 0;
       // The first recorded week may have started midway through the week.
       if (week !== first) {
-        recent.push(shipped);
-        if (recent.length > forecastWeeks) recent.shift();
-        if (recent.length === forecastWeeks) trend = recent.reduce((sum, count) => sum + count, 0) / forecastWeeks;
+        observedWeeks++;
+        if (observedWeeks === 1) {
+          level = shipped;
+        } else if (observedWeeks === 2) {
+          slope = shipped - level;
+          level = shipped;
+        } else {
+          const previousLevel = level;
+          level = 0.4 * shipped + 0.6 * (level + slope);
+          slope = 0.2 * (level - previousLevel) + 0.8 * slope;
+        }
+        if (observedWeeks >= 4) trend = Math.max(0, level);
       }
       rows.push({ week, branch, flavor, flavorId, shipped, trend, forecast: null });
     }
     if (counts.has(current)) rows.push({ week: current, branch, flavor, flavorId, shipped: counts.get(current)!, trend: null, forecast: null });
     if (trend === null) continue;
     for (let ahead = 1; ahead <= forecastWeeks; ahead++) {
-      rows.push({ week: shiftWeek(current, ahead), branch, flavor, flavorId, shipped: null, trend: null, forecast: trend });
+      rows.push({ week: shiftWeek(current, ahead), branch, flavor, flavorId, shipped: null, trend: null, forecast: Math.max(0, level + (ahead + 1) * slope) });
     }
   }
 
