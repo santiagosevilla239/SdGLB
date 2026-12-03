@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { argentinaDay, type DemandPoint } from '@/lib/factory-demand';
 
 type Order = { id: string; branch_id: string; created_at: string; order_items: { flavor_id: string; quantity: number }[] };
-type Event = { id: number; kind: 'opening' | 'dispatch'; happened_at: string; branch_id: string; flavor_id: string };
+type Event = { id: number; kind: 'opening' | 'dispatch'; happened_at: string; branch_id: string; flavor_id: string; tub_id: string };
 
 export async function getFactoryDemand() {
   const db = await createClient();
@@ -27,8 +27,9 @@ export async function getFactoryDemand() {
   const sums = new Map<string, DemandPoint>();
   function add(day: string, branchId: string, flavorId: string, series: DemandPoint['series'], count: number) {
     const key = JSON.stringify([day, branchId, flavorId, series]);
-    const point = sums.get(key) ?? { day, branch: names.get(branchId) ?? branchId, flavor: tastes.get(flavorId) ?? flavorId, flavorId, isDaireaux: daireaux.has(branchId), series, count: 0 };
+    const point: DemandPoint = sums.get(key) ?? { day, branch: names.get(branchId) ?? branchId, branchId, flavor: tastes.get(flavorId) ?? flavorId, flavorId, isDaireaux: daireaux.has(branchId), series, count: 0 };
     point.count += count;
+    return point;
     sums.set(key, point);
   }
   const batch = 250;
@@ -45,13 +46,29 @@ export async function getFactoryDemand() {
   }
   async function loadEvents() {
     for (let offset = 0; ; offset += batch) {
-      const { data, error } = await db.from('factory_metric_events').select('id,kind,happened_at,branch_id,flavor_id')
+      const { data, error } = await db.from('factory_metric_events').select('id,kind,happened_at,branch_id,flavor_id,tub_id')
         .gte('happened_at', since).order('happened_at').order('id').range(offset, offset + batch - 1);
       if (error) return 'No está disponible el registro nuevo de aperturas y despachos.';
-      for (const event of (data ?? []) as Event[]) {
+      const events = (data ?? []) as Event[];
+      const tubIds = events.filter(event => event.kind === 'dispatch').map(event => event.tub_id);
+      const weights = new Map<string, number>();
+      if (tubIds.length) {
+        const { data: tubs, error: weightError } = await db.from('tubs').select('id,net_weight').in('id', tubIds);
+        if (weightError) return 'No se pudieron verificar los pesos netos de los despachos.';
+        for (const tub of tubs ?? []) {
+          const weight = Number(tub.net_weight);
+          if (Number.isFinite(weight) && weight > 0) weights.set(String(tub.id), weight);
+        }
+      }
+      for (const event of events) {
         const isDaireaux = daireaux.has(event.branch_id);
         if (event.kind === 'opening' && !isDaireaux) continue;
-        add(argentinaDay(event.happened_at), event.branch_id, event.flavor_id, event.kind === 'opening' ? 'opened' : 'shipped', 1);
+        const point = add(argentinaDay(event.happened_at), event.branch_id, event.flavor_id, event.kind === 'opening' ? 'opened' : 'shipped', 1);
+        const weight = weights.get(event.tub_id);
+        if (event.kind === 'dispatch' && weight !== undefined) {
+          point.netKg = (point.netKg ?? 0) + weight;
+          point.weighed = (point.weighed ?? 0) + 1;
+        }
       }
       if (!data || data.length < batch) return '';
     }

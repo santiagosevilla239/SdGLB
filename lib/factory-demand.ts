@@ -4,6 +4,9 @@ export type DemandPoint = {
   flavor: string;
   flavorId?: string;
   isDaireaux?: boolean;
+  branchId?: string;
+  netKg?: number;
+  weighed?: number;
   series: 'requested' | 'opened' | 'shipped';
   count: number;
 };
@@ -43,6 +46,7 @@ export type DispatchWeek = {
   branch: string;
   flavor: string;
   flavorId?: string;
+  branchId?: string;
   shipped: number | null;
   trend: number | null;
   forecast: number | null;
@@ -64,19 +68,19 @@ export function isoWeekId(monday: string) {
 
 export function dispatchWeeks(points: DemandPoint[], today = argentinaDay(new Date())): DispatchWeek[] {
   const current = periodKey(today, 'week');
-  const groups = new Map<string, { branch: string; flavor: string; flavorId?: string; counts: Map<string, number> }>();
+  const groups = new Map<string, { branch: string; flavor: string; flavorId?: string; branchId?: string; counts: Map<string, number> }>();
   for (const point of points) {
     if (point.series !== 'shipped') continue;
     const week = periodKey(point.day, 'week');
     if (week > current) continue;
-    const key = JSON.stringify([point.branch, point.flavorId ?? point.flavor]);
-    const group = groups.get(key) ?? { branch: point.branch, flavor: point.flavor, flavorId: point.flavorId, counts: new Map() };
+    const key = JSON.stringify([point.branchId ?? point.branch, point.flavorId ?? point.flavor]);
+    const group = groups.get(key) ?? { branch: point.branch, flavor: point.flavor, flavorId: point.flavorId, branchId: point.branchId, counts: new Map() };
     group.counts.set(week, (group.counts.get(week) ?? 0) + point.count);
     groups.set(key, group);
   }
 
   const rows: DispatchWeek[] = [];
-  for (const { branch, flavor, flavorId, counts } of groups.values()) {
+  for (const { branch, flavor, flavorId, branchId, counts } of groups.values()) {
     const first = [...counts.keys()].sort()[0];
     let observedWeeks = 0;
     let level = 0;
@@ -99,12 +103,12 @@ export function dispatchWeeks(points: DemandPoint[], today = argentinaDay(new Da
         }
         if (observedWeeks >= 4) trend = Math.max(0, level);
       }
-      rows.push({ week, branch, flavor, flavorId, shipped, trend, forecast: null });
+      rows.push({ week, branch, flavor, flavorId, branchId, shipped, trend, forecast: null });
     }
-    if (counts.has(current)) rows.push({ week: current, branch, flavor, flavorId, shipped: counts.get(current)!, trend: null, forecast: null });
+    if (counts.has(current)) rows.push({ week: current, branch, flavor, flavorId, branchId, shipped: counts.get(current)!, trend: null, forecast: null });
     if (trend === null) continue;
     for (let ahead = 1; ahead <= forecastWeeks; ahead++) {
-      rows.push({ week: shiftWeek(current, ahead), branch, flavor, flavorId, shipped: null, trend: null, forecast: Math.max(0, level + (ahead + 1) * slope) });
+      rows.push({ week: shiftWeek(current, ahead), branch, flavor, flavorId, branchId, shipped: null, trend: null, forecast: Math.max(0, level + (ahead + 1) * slope) });
     }
   }
 

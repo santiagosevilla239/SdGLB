@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import FactoryDemandChart, { WeeklyDispatchCharts, WeeklyOrdersChart } from "./FactoryDemandChart";
-import { dispatchWeeks, isoWeekId, type DemandPoint } from "@/lib/factory-demand";
+import { dispatchWeeks, type DemandPoint } from "@/lib/factory-demand";
 
 import {
   BarChart,
@@ -13,6 +13,7 @@ import {
   ResponsiveContainer,
   Legend
 } from "recharts";
+import { dispatchExportRows, dispatchHeaders } from "@/lib/dispatch-export";
 import { format } from "date-fns";
 import { createUnifiedSheet, downloadExcelWorkbook } from "@/lib/excel";
 
@@ -133,10 +134,9 @@ export default function MetricsClient({ role, data, demand }: MetricsClientProps
             demand?.dispatchComplete ? "La semana en curso puede estar incompleta." : "Registro de despachos no disponible.",
             "Pronóstico de cuatro semanas con Holt lineal, a partir de cuatro semanas cerradas con cobertura.",
           ],
-          headers: ["Semana ISO", "Inicio de semana", "Sucursal", "Código de sabor", "Sabor", "Baldes despachados", "Tendencia (baldes)", "Pronóstico (baldes)"],
-          rows: weeklyDispatch.map(row => [
-            isoWeekId(row.week), row.week, row.branch, row.flavorId, row.flavor, row.shipped, row.trend, row.forecast,
-          ]),
+          headers: dispatchHeaders,
+          rows: demand ? dispatchExportRows(demand.points, weeklyDispatch, demand.today) : [],
+          weightColIndices: [8, 9, 10, 11, 16],
         }),
       });
     } else {
