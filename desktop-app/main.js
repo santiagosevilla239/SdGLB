@@ -1,8 +1,14 @@
-const { app, BrowserWindow, session, ipcMain } = require('electron');
+const { app, BrowserWindow, net, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { SerialPort } = require('serialport');
 const log = require('electron-log');
+const { openQueue, captureGate } = require('./offline');
+const gate = captureGate();
+const site = 'https://sd-glb-rho.vercel.app';
+let queue, onlineWindow, syncTimer;
+let syncStatus = '', diskError = '', syncing = false, savedId;
+
 
 // Redirigir todos los console.log y console.error a un archivo de registro
 console.log = log.log;
@@ -55,19 +61,7 @@ let isReconnecting = false;
 let currentActivePort = 'COM5';
 let isPortConnected = false;
 
-function broadcastBalanzaStatus(extra = {}) {
-  if (mainWindow && mainWindow.webContents) {
-    mainWindow.webContents.send('balanza-status', {
-      connected: isPortConnected,
-      port: currentActivePort,
-      currentWeight: global.currentReading || 0,
-      currentPlu: global.currentPlu || null,
-      isStable: (global.stableCount || 0) >= 2,
-      scaleWasEmpty: global.scaleWasEmpty,
-      ...extra
-    });
-  }
-}
+function broadcastBalanzaStatus() {}
 
 async function resolveSerialPort(preferredPort) {
   try {
@@ -158,6 +152,7 @@ async function initSerialPort() {
     if (isReconnecting) return;
     isReconnecting = true;
     isPortConnected = false;
+    gate.reset();
     broadcastBalanzaStatus({ connected: false, statusText: 'Reconectando...' });
     
     if (pollingInterval) {
@@ -221,6 +216,7 @@ async function initSerialPort() {
   });
 
   let dataBuffer = Buffer.alloc(0);
+  let emptyReadings = 0;
   global.currentReading = undefined;
   global.currentPlu = undefined;
   global.stableCount = 0;
@@ -260,6 +256,12 @@ async function initSerialPort() {
 
         if (frame.length >= 20) {
           const statusCode = frame.subarray(6, 8).toString('ascii');
+          const raw = frame.subarray(14, 20).toString('ascii').trim();
+          if (/^\d+(\.\d+)?$/.test(raw)) {
+            const kg = raw.includes('.') ? Number(raw) : Number(raw) / 1000;
+            emptyReadings = kg < 0.2 ? Math.min(2, emptyReadings + 1) : 0;
+            if (emptyReadings === 2) gate.empty();
+          }
           
           if (statusCode === '01') { 
             // 01 = Peso ESTABLE certificado por la balanza Kretz
@@ -311,21 +313,16 @@ async function initSerialPort() {
             // Broadcast de estado a la UI
             broadcastBalanzaStatus();
 
-            // Como Kretz ya valida estabilidad con status '01', requerir 2 lecturas consecutivas (~900ms) es óptimo
             if (global.stableCount >= 2 && pesoKilos >= 0.200) {
-              const esMismoGusto = (plu === global.lastSentPlu);
-              const pesoCasiIdentico = (global.lastSentWeight !== null && global.lastSentWeight !== undefined && Math.abs(pesoKilos - global.lastSentWeight) < 0.08);
-
-              // Disparar si: la balanza se vació O es distinto sabor O el peso cambió claramente
-              if (global.scaleWasEmpty || !esMismoGusto || !pesoCasiIdentico) {
-                global.scaleWasEmpty = false;
-                global.lastSentPlu = plu;
-                global.lastSentWeight = pesoKilos;
-
-                const internal_code = generateEAN13(plu, pesoKilos);
-
-                if (mainWindow && mainWindow.webContents) {
-                  mainWindow.webContents.send('balanza-data', { plu, peso: pesoKilos, internal_code });
+              const item = gate.stable(plu, pesoKilos, generateEAN13(plu, pesoKilos));
+              if (item && savedId !== item.id) {
+                try {
+                  queue.save(item);
+                  savedId = item.id;
+                  diskError = '';
+                } catch (error) {
+                  diskError = 'No se pudo guardar en esta PC. No retires la lata y avisá a oficina.';
+                  console.error(error);
                 }
               }
             }
@@ -361,85 +358,87 @@ async function initSerialPort() {
   });
 }
 
-function createWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    title: "Los Bambinos",
-    // icon: "ruta/al/icono.ico" // Puedes agregar un icono más adelante
-    webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true,
-      preload: path.join(__dirname, 'preload.js') // Agregamos preload.js aquí
-    }
-  });
-
-  // Cargar la URL de Vercel (o localhost si no está en ENV)
-  mainWindow.loadURL(process.env.DEPLOY_URL || 'https://los-bambinos-app.vercel.app/');
-
-  // Interceptar la selección del puerto serial para la API Web Serial (si se sigue usando)
-  mainWindow.webContents.session.on('select-serial-port', (event, portList, webContents, callback) => {
-    event.preventDefault();
-    if (portList && portList.length > 0) {
-      console.log('Puertos disponibles encontrados (Web Serial):', portList);
-      callback(portList[0].portId);
-    } else {
-      callback('');
-    }
-  });
-
-  mainWindow.webContents.session.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
-    if (permission === 'serial') return true;
-    return false;
-  });
-
-  mainWindow.webContents.session.setDevicePermissionHandler((details) => {
-    if (details.deviceType === 'serial') return true;
-    return false;
-  });
-
-  mainWindow.on('closed', () => {
-    mainWindow = null;
-  });
-
-  // Iniciamos la balanza automáticamente al crear la ventana
-  initSerialPort();
-
-  ipcMain.on('request-balanza-data', (event) => {
-    broadcastBalanzaStatus();
-    if (global.stableCount >= 2 && global.currentReading > 0.05 && global.currentPlu) {
-      // Forzamos un re-envío del estado actual estable
-      const internal_code = generateEAN13(global.currentPlu, global.currentReading);
-      event.sender.send('balanza-data', { plu: global.currentPlu, peso: global.currentReading, internal_code });
-    }
-  });
-
-  ipcMain.on('force-capture-balanza', (event) => {
-    if (global.currentReading && global.currentReading > 0.05 && global.currentPlu) {
-      const internal_code = generateEAN13(global.currentPlu, global.currentReading);
-      global.lastSentPlu = global.currentPlu;
-      global.lastSentWeight = global.currentReading;
-      global.scaleWasEmpty = false;
-      event.sender.send('balanza-data', { plu: global.currentPlu, peso: global.currentReading, internal_code });
-      broadcastBalanzaStatus({ statusText: 'Peso capturado manualmente' });
-    }
+function send(item) {
+  return new Promise((resolve, reject) => {
+    const request = net.request({ method: 'POST', url: site + '/api/factory-weighing',
+      useSessionCookies: true, redirect: 'error' });
+    const timeout = setTimeout(() => { request.abort(); reject(Error('Sin respuesta del servidor.')); }, 12000);
+    const fail = error => { clearTimeout(timeout); reject(error); };
+    request.on('error', fail);
+    request.on('response', response => {
+      let body = '';
+      response.on('error', fail);
+      response.on('data', chunk => { if (body.length < 8192) body += chunk; });
+      response.on('end', () => {
+        clearTimeout(timeout);
+        if (response.statusCode === 401 || response.statusCode === 403)
+          return reject(Error('Iniciá sesión en Gestión web con un usuario de fábrica.'));
+        if (response.statusCode !== 200)
+          return reject(Error('No se pudo sincronizar (HTTP ' + response.statusCode + '). Las latas siguen guardadas.'));
+        try { resolve(JSON.parse(body).id); } catch (error) { reject(error); }
+      });
+    });
+    request.setHeader('Content-Type', 'application/json');
+    request.end(JSON.stringify(item));
   });
 }
 
-app.whenReady().then(() => {
-  createWindow();
+async function sync() {
+  if (syncing) return;
+  syncing = true;
+  try { await queue.sync(send); syncStatus = ''; }
+  catch (e) { syncStatus = e.message; }
+  finally { syncing = false; }
+}
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    }
-  });
-});
+function createWindow() {
+  mainWindow = new BrowserWindow({ width: 920, height: 750, title: 'Los Bambinos · Pesaje',
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true,
+      preload: path.join(__dirname, 'preload.js') } });
+  mainWindow.webContents.on('will-navigate', event => event.preventDefault());
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.loadFile('local.html');
+  mainWindow.on('closed', () => app.quit());
+  initSerialPort();
+}
 
-app.on('window-all-closed', () => {
-  if (pollingInterval) clearInterval(pollingInterval);
-  if (port && port.isOpen) port.close();
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.focus(); });
+  app.whenReady().then(() => {
+    queue = openQueue(path.join(app.getPath('userData'), 'pesajes'));
+    const handle = (channel, fn) => ipcMain.handle(channel, (event, ...args) => {
+      if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame)
+        throw Error('Origen inválido.');
+      return fn(...args);
+    });
+    handle('weighing:status', () => {
+      const all = queue.list();
+      const candidate = gate.current();
+      return { connected: isPortConnected,
+        current: candidate && { ...candidate, saved: all.some(item => item.id === candidate.id) },
+        pending: all.filter(item => !item.synced).length, records: all.slice(-20).reverse(), syncStatus, diskError };
+    });
+    handle('weighing:online', () => {
+      if (onlineWindow && !onlineWindow.isDestroyed()) return onlineWindow.focus();
+      onlineWindow = new BrowserWindow({ width: 1150, height: 800,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+      onlineWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      onlineWindow.webContents.on('will-navigate', (event, url) => {
+        if (new URL(url).origin !== site) event.preventDefault();
+      });
+      onlineWindow.loadURL(site + '/login').catch(() => {
+        if (onlineWindow && !onlineWindow.isDestroyed()) onlineWindow.close();
+        syncStatus = 'No se pudo abrir Gestión web. Revisá internet y volvé a intentar.';
+      });
+    });
+    createWindow();
+    syncTimer = setInterval(sync, 12000);
+    void sync();
+  }).catch(error => { console.error(error); app.quit(); });
+}
+app.on('before-quit', () => {
+  clearInterval(syncTimer);
+  clearInterval(pollingInterval);
+  if (port?.isOpen) port.close();
 });

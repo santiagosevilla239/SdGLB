@@ -1,15 +1,16 @@
 {
   "name": "los-bambinos-desktop",
-  "version": "1.0.0",
-  "description": "App de escritorio de Los Bambinos (Wrapper Vercel)",
+  "version": "1.1.0",
+  "description": "Estación local de pesaje Los Bambinos",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --win"
+    "build": "electron-builder --win",
+    "test": "node --test offline.test.js"
   },
   "build": {
-    "appId": "com.losbambinos.desktop",
-    "productName": "Los Bambinos",
+    "appId": "com.losbambinos.pesaje",
+    "productName": "Los Bambinos Pesaje",
     "directories": {
       "output": "dist"
     },
@@ -18,10 +19,11 @@
         {
           "target": "nsis",
           "arch": [
-            "ia32"
+            "x64"
           ]
         }
-      ]
+      ],
+      "signAndEditExecutable": false
     },
     "npmRebuild": false,
     "asarUnpack": [
@@ -30,8 +32,8 @@
     ]
   },
   "devDependencies": {
-    "electron": "22.3.27",
-    "electron-builder": "^24.13.3"
+    "electron": "45.8.2",
+    "electron-builder": "^26.0.0"
   },
   "dependencies": {
     "electron-log": "^5.4.4",

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Los Bambinos · Pesaje</title>
+<style>
+body{font:18px system-ui;color:#292323;background:#f7f3ee;margin:0;padding:36px;max-width:900px} h1{color:#9d2528}
+button{font:inherit;padding:14px;margin:4px;border:1px solid #884243;border-radius:8px;background:white;cursor:pointer}
+li{padding:4px 0} #error{color:#92222a}
+</style>
+<h1>Los Bambinos · Pesaje de fábrica</h1>
+<p>La etiqueta sale de la Kretz. Al estabilizarse el peso se guarda automáticamente. Retirá la lata cuando figure guardada.</p>
+<output id="scale" aria-live="polite">Conectando balanza…</output>
+<button id="online">Abrir gestión web / iniciar sesión</button>
+<p id="sync" role="status"></p><p id="error" role="alert"></p>
+<h2>Últimos pesajes</h2><ol id="recent"></ol>
+<script src="local.js"></script>
+</html>
